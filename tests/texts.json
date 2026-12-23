@@ -1,0 +1,9 @@
+[
+  "The first computers filled whole rooms and needed several people to run a single program. Today a phone does millions of times more work while it sits in a pocket.",
+  "def fibonacci(n):\n    a, b = 0, 1\n    for _ in range(n):\n        a, b = b, a + b\n    return a\n\nprint([fibonacci(i) for i in range(10)])",
+  "El canal de Panamá une el océano Atlántico con el Pacífico. Se abrió en 1914 y mide unos 82 kilómetros. ¿Cuántos barcos pasan cada día?",
+  "In 2026, prices went from $1,234.50 to $1,310.99 (+6.2%).\n\n\tDon't worry: we'll see what happens; they've said it's \"temporary\".   Really?",
+  "Water is made of two hydrogen atoms and one oxygen atom. When it freezes, it takes up more space than when it is liquid, which is why ice floats.",
+  "naïve café — “quotes” … 日本語のテキスト, Ελληνικά, русский текст, emoji 🎮🚀 and symbols ← → ≤ ≥ € £ ½ º",
+  "  leading spaces, trailing spaces   \n\n\n and 3 blank lines, x=y+z; a[i]->b::c 100% #tag @user http://example.com/path?q=1&r=2"
+]
