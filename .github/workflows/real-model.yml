@@ -1,0 +1,30 @@
+name: real model
+
+# Downloads several gigabytes, so it only runs when the engine changes.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [src/**, tests/qwen2_real.py, .github/workflows/real-model.yml]
+
+jobs:
+  qwen2:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: cmake -S . -B build
+      - run: cmake --build build --parallel
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install transformers==5.27.1 gguf==0.19.0 sentencepiece
+      # Not the GGUF files that Qwen publishes: their weights are not the same as the original ones.
+      - name: Convert Qwen2.5 1.5B
+        run: |
+          git clone -q --depth 1 --branch b12939 https://github.com/ggml-org/llama.cpp
+          python -c "from huggingface_hub import snapshot_download; snapshot_download('Qwen/Qwen2.5-1.5B-Instruct', local_dir='qwen')"
+          for kind in f16 q8_0; do python llama.cpp/convert_hf_to_gguf.py qwen --outfile $kind.gguf --outtype $kind; done
+      - run: python tests/qwen2_real.py build/bare-llm f16.gguf qwen
+      - name: Answer in Spanish
+        run: |
+          time build/bare-llm q8_0.gguf "¿Qué es la ósmosis? Responde en dos frases." --system "Eres un asistente de estudio. Respondes en español."

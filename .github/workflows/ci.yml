@@ -33,6 +33,24 @@ jobs:
           python tests/compare.py "$binary" model.gguf
           "$binary" model.gguf "What is the capital of France?"
 
+  qwen2:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: cmake -S . -B build
+      - run: cmake --build build --parallel
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install transformers==5.27.1 gguf==0.19.0 numpy
+      - name: Get the vocabulary and its test texts
+        run: |
+          for end in "" .inp .out; do
+            curl -fsSLO "https://raw.githubusercontent.com/ggml-org/llama.cpp/b12939/models/ggml-vocab-qwen2.gguf$end"
+          done
+      - run: python tests/qwen2.py build/bare-llm ggml-vocab-qwen2.gguf
+
   sanitizers:
     runs-on: ubuntu-latest
     steps:

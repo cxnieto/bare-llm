@@ -12,9 +12,10 @@ namespace bare {
 struct Config {
     std::size_t layers, width, hidden, heads, kv_heads, head_size, vocabulary, context;
     float rope_base, epsilon;
+    bool qwen;
 };
 
-/// A Llama-style transformer. It reads one token at a time and remembers the keys and values of the earlier ones.
+/// A Llama or Qwen2 transformer. It reads one token at a time and remembers the keys and values of the earlier ones.
 class Model {
 public:
     /// The file must outlive the model, which only points to its weights.
@@ -29,7 +30,7 @@ public:
 
 private:
     struct Layer {
-        std::vector<float> attention_norm, feed_norm;
+        std::vector<float> attention_norm, feed_norm, q_bias, k_bias, v_bias;
         Tensor q, k, v, output, gate, up, down;
         std::vector<float> keys, values;
     };

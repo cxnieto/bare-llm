@@ -57,7 +57,7 @@ public:
     std::vector<std::byte> bytes;
 };
 
-std::vector<std::byte> tiny_model() {
+std::vector<std::byte> tiny_model(const std::string& kind = "llama") {
     constexpr std::uint32_t width = 8, hidden = 12, heads = 2, kv_heads = 1, vocabulary = 10, layers = 2;
     std::vector<std::pair<std::string, std::pair<std::uint64_t, std::uint64_t>>> shapes = {
         {"token_embd.weight", {width, vocabulary}}, {"output_norm.weight", {width, 0}}};
@@ -72,14 +72,19 @@ std::vector<std::byte> tiny_model() {
         shapes.push_back({name("ffn_gate"), {width, hidden}});
         shapes.push_back({name("ffn_up"), {width, hidden}});
         shapes.push_back({name("ffn_down"), {hidden, width}});
+        if (kind != "qwen2") continue;
+        const auto bias = [&](const char* part) { return "blk." + std::to_string(i) + "." + part + ".bias"; };
+        shapes.push_back({bias("attn_q"), {width, 0}});
+        shapes.push_back({bias("attn_k"), {width / heads * kv_heads, 0}});
+        shapes.push_back({bias("attn_v"), {width / heads * kv_heads, 0}});
     }
     Writer w;
     w.put<std::uint32_t>(0x46554747).put<std::uint32_t>(3).put<std::uint64_t>(shapes.size()).put<std::uint64_t>(8);
-    w.string("general.architecture", "llama");
-    w.integer("llama.block_count", layers).integer("llama.embedding_length", width);
-    w.integer("llama.feed_forward_length", hidden).integer("llama.attention.head_count", heads);
-    w.integer("llama.attention.head_count_kv", kv_heads).integer("llama.context_length", 16);
-    w.real("llama.attention.layer_norm_rms_epsilon", 1e-5f);
+    w.string("general.architecture", kind);
+    w.integer(kind + ".block_count", layers).integer(kind + ".embedding_length", width);
+    w.integer(kind + ".feed_forward_length", hidden).integer(kind + ".attention.head_count", heads);
+    w.integer(kind + ".attention.head_count_kv", kv_heads).integer(kind + ".context_length", 16);
+    w.real(kind + ".attention.layer_norm_rms_epsilon", 1e-5f);
     std::uint64_t offset = 0;
     for (const auto& [name, shape] : shapes) {
         const auto [cols, rows] = shape;
@@ -163,6 +168,18 @@ void test_word_split() {
     CHECK(split("").empty());
 }
 
+void test_qwen_word_split() {
+    using Words = std::vector<std::string>;
+    const auto split = [](const char* text) { return bare::Tokenizer::split_qwen(text); };
+    CHECK(split("Hello world") == (Words{"Hello", " world"}));
+    CHECK(split("IT'S  fine") == (Words{"IT", "'S", " ", " fine"}));
+    CHECK(split("in 2026") == (Words{"in", " ", "2", "0", "2", "6"}));
+    CHECK(split("a \n\n b  ") == (Words{"a", " \n\n", " b", "  "}));
+    CHECK(split("¿Qué tal?\n\nBien") == (Words{"¿Qué", " tal", "?\n\n", "Bien"}));
+    CHECK(split("x = (y);") == (Words{"x", " =", " (", "y", ");"}));
+    CHECK(split("").empty());
+}
+
 void test_bpe() {
     // "Ġ" is how GPT-2 writes a space.
     const bare::Tokenizer t({"a", "b", "c", "Ġ", "ab", "abc", "Ġab", "<|end|>", "<", "|", "e", "n", "d", ">"},
@@ -194,8 +211,8 @@ void test_sampler() {
     CHECK(narrow.pick(logits) == 1);
 }
 
-void test_model() {
-    const auto file = bare::Gguf::parse(tiny_model());
+void test_model(const std::string& kind) {
+    const auto file = bare::Gguf::parse(tiny_model(kind));
     bare::Pool one(1), three(3);
     bare::Model a(file, 64, one), b(file, 64, three);
     CHECK(a.config().context == 16);
@@ -218,8 +235,8 @@ void test_model() {
 }
 
 /// A cut or altered file must end in an error, never in reading memory that is not ours.
-void test_damaged_files() {
-    const auto good = tiny_model();
+void test_damaged_files(const std::string& kind) {
+    const auto good = tiny_model(kind);
     for (std::size_t size = 0; size < good.size(); size += size < 2000 ? 1 : 97) {
         const std::vector<std::byte> cut(good.begin(), good.begin() + static_cast<std::ptrdiff_t>(size));
         CHECK(throws<bare::FormatError>([&] { bare::Gguf::parse(cut); }));
@@ -245,10 +262,11 @@ int main() {
     test_dot_products_match_unpacked_rows();
     test_pool_covers_everything_once();
     test_word_split();
+    test_qwen_word_split();
     test_bpe();
     test_sampler();
-    test_model();
-    test_damaged_files();
+    for (const char* kind : {"llama", "qwen2"}) test_model(kind);
+    for (const char* kind : {"llama", "qwen2"}) test_damaged_files(kind);
     std::cout << (failures ? "failed" : "all tests passed") << '\n';
     return failures ? 1 : 0;
 }
