@@ -1,0 +1,29 @@
+name: real model
+
+# Downloads several gigabytes, so it only runs when the engine changes.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [src/**, tests/qwen2_real.py, .github/workflows/real-model.yml]
+
+jobs:
+  qwen2:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: cmake -S . -B build
+      - run: cmake --build build --parallel
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install transformers==5.27.1
+      - name: Get Qwen2.5 1.5B
+        run: |
+          for kind in fp16 q8_0; do
+            curl -fsSL -o "$kind.gguf" "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-$kind.gguf"
+          done
+      - run: python tests/qwen2_real.py build/bare-llm fp16.gguf Qwen/Qwen2.5-1.5B-Instruct
+      - name: Answer in Spanish
+        run: |
+          time build/bare-llm q8_0.gguf "¿Qué es la ósmosis? Responde en dos frases." --system "Eres un asistente de estudio. Respondes en español."
