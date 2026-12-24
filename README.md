@@ -73,6 +73,8 @@ The second row was the surprise. My first comparison was only against llama.cpp,
 
 Qwen2 differs from Llama in three places: it adds a bias to the queries, keys and values, its rotary pairs are half a head apart, and it splits words in another way. [`qwen2.py`](tests/qwen2.py) checks them without downloading weights: **45 of 45** texts give the same tokens as llama.cpp, and a small random model gives the same best token as transformers in **309 of 309** positions, with log-probabilities that differ by less than 0.0001.
 
+[`qwen2_real.py`](tests/qwen2_real.py) repeats it with Qwen2.5 1.5B Instruct converted from its original weights: **309 of 309** positions with the same best token, and 0.0001 of difference at most. In Q8_0 it writes 9 tokens per second on a 4-thread GitHub runner. The GGUF files that Qwen publishes also load, but their weights are not the same as the original ones: with the fp16 file, 285 of 309 positions match.
+
 CI repeats the comparison on Linux and Windows. The unit tests also run with the address and undefined behavior sanitizers, and feed the reader 3,000 files with random bytes changed.
 
 ## Speed
@@ -83,7 +85,7 @@ What did help: multiplying by the scale of each block once instead of 32 times, 
 
 ## Limitations
 
-- Only the Llama and Qwen2 architectures with a GPT-2 tokenizer. Llama is tested with SmolLM2 135M. Qwen2 is tested with its real vocabulary and small random weights, not yet with a trained model.
+- Only the Llama and Qwen2 architectures with a GPT-2 tokenizer. Llama is tested with SmolLM2 135M. Qwen2 is tested with Qwen2.5 1.5B Instruct.
 - Text is not normalized to NFC, as in llama.cpp. Accents written as two characters give other tokens than the original Qwen tokenizer.
 - Only the F32, F16, Q4_0, Q4_1 and Q8_0 formats. The popular Q4_K_M isn't supported.
 - The prompt is read one token at a time, with no batches, so long prompts are slow.
