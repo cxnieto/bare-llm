@@ -8,23 +8,25 @@ namespace bare {
 namespace {
 
 Config read_config(const Gguf& file, std::size_t context) {
-    if (const auto kind = file.get<std::string>("general.architecture"); kind != "llama") {
-        throw FormatError("architecture " + kind + " is not supported, only llama");
+    const auto kind = file.get<std::string>("general.architecture");
+    if (kind != "llama" && kind != "qwen2") {
+        throw FormatError("architecture " + kind + " is not supported, only llama and qwen2");
     }
     const auto size = [&](const std::string& key) {
-        const auto value = file.get<std::int64_t>("llama." + key);
-        if (value <= 0 || value > 1 << 24) throw FormatError("bad value in llama." + key);
+        const auto value = file.get<std::int64_t>(kind + "." + key);
+        if (value <= 0 || value > 1 << 24) throw FormatError("bad value in " + kind + "." + key);
         return static_cast<std::size_t>(value);
     };
     Config c{};
+    c.qwen = kind == "qwen2";
     c.layers = size("block_count");
     c.width = size("embedding_length");
     c.hidden = size("feed_forward_length");
     c.heads = size("attention.head_count");
     c.kv_heads = size("attention.head_count_kv");
     c.context = std::min(context, size("context_length"));
-    c.rope_base = static_cast<float>(file.get_or<double>("llama.rope.freq_base", 10000.0));
-    c.epsilon = static_cast<float>(file.get<double>("llama.attention.layer_norm_rms_epsilon"));
+    c.rope_base = static_cast<float>(file.get_or<double>(kind + ".rope.freq_base", 10000.0));
+    c.epsilon = static_cast<float>(file.get<double>(kind + ".attention.layer_norm_rms_epsilon"));
     if (c.width % c.heads != 0 || c.heads % c.kv_heads != 0) throw FormatError("the heads do not divide the width");
     c.head_size = c.width / c.heads;
     c.vocabulary = file.tensor("token_embd.weight").rows;
@@ -40,24 +42,29 @@ Model::Model(const Gguf& file, std::size_t context, Pool& pool) : config_(read_c
         if (t.rows != rows || t.cols != cols) throw FormatError(name + " does not have the expected size");
         return t;
     };
-    const auto vector = [&](const std::string& name) {
-        std::vector<float> values(c.width);
-        unpack_row(matrix(name, 1, c.width), 0, values);
+    const auto vector = [&](const std::string& name, std::size_t size) {
+        std::vector<float> values(size);
+        unpack_row(matrix(name, 1, size), 0, values);
         return values;
     };
     const std::size_t kv_width = c.kv_heads * c.head_size;
 
     embedding_ = matrix("token_embd.weight", c.vocabulary, c.width);
     output_ = file.has_tensor("output.weight") ? matrix("output.weight", c.vocabulary, c.width) : embedding_;
-    output_norm_ = vector("output_norm.weight");
+    output_norm_ = vector("output_norm.weight", c.width);
     for (std::size_t i = 0; i < c.layers; ++i) {
         const std::string prefix = "blk." + std::to_string(i) + ".";
         Layer layer;
-        layer.attention_norm = vector(prefix + "attn_norm.weight");
-        layer.feed_norm = vector(prefix + "ffn_norm.weight");
+        layer.attention_norm = vector(prefix + "attn_norm.weight", c.width);
+        layer.feed_norm = vector(prefix + "ffn_norm.weight", c.width);
         layer.q = matrix(prefix + "attn_q.weight", c.width, c.width);
         layer.k = matrix(prefix + "attn_k.weight", kv_width, c.width);
         layer.v = matrix(prefix + "attn_v.weight", kv_width, c.width);
+        if (c.qwen) {
+            layer.q_bias = vector(prefix + "attn_q.bias", c.width);
+            layer.k_bias = vector(prefix + "attn_k.bias", kv_width);
+            layer.v_bias = vector(prefix + "attn_v.bias", kv_width);
+        }
         layer.output = matrix(prefix + "attn_output.weight", c.width, c.width);
         layer.gate = matrix(prefix + "ffn_gate.weight", c.hidden, c.width);
         layer.up = matrix(prefix + "ffn_up.weight", c.hidden, c.width);
@@ -76,13 +83,16 @@ Model::Model(const Gguf& file, std::size_t context, Pool& pool) : config_(read_c
 }
 
 /// Rotary position embedding: each pair of numbers turns by an angle that grows with the position.
+/// GGUF stores the pairs of Llama side by side, and the ones of Qwen2 half a head apart.
 void Model::rotate(std::span<float> head) const {
     for (std::size_t i = 0; i < frequencies_.size(); ++i) {
         const float angle = static_cast<float>(position_) * frequencies_[i];
         const float c = std::cos(angle), s = std::sin(angle);
-        const float a = head[2 * i], b = head[2 * i + 1];
-        head[2 * i] = a * c - b * s;
-        head[2 * i + 1] = a * s + b * c;
+        float& x = head[config_.qwen ? i : 2 * i];
+        float& y = head[config_.qwen ? i + frequencies_.size() : 2 * i + 1];
+        const float a = x, b = y;
+        x = a * c - b * s;
+        y = a * s + b * c;
     }
 }
 
@@ -92,6 +102,11 @@ void Model::attention(Layer& layer, std::span<const float> x, std::span<float> o
     multiply(layer.q, x, q_, pool_);
     multiply(layer.k, x, k_, pool_);
     multiply(layer.v, x, v_, pool_);
+    if (c.qwen) {
+        add(q_, layer.q_bias);
+        add(k_, layer.k_bias);
+        add(v_, layer.v_bias);
+    }
     for (std::size_t h = 0; h < c.heads; ++h) rotate(std::span(q_).subspan(h * size, size));
     for (std::size_t h = 0; h < c.kv_heads; ++h) rotate(std::span(k_).subspan(h * size, size));
     std::copy(k_.begin(), k_.end(), layer.keys.begin() + static_cast<std::ptrdiff_t>(position_ * kv_width));

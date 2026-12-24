@@ -88,13 +88,14 @@ std::size_t contraction(std::string_view text) {
 Tokenizer::Tokenizer(const Gguf& file)
     : Tokenizer(file.get<std::vector<std::string>>("tokenizer.ggml.tokens"),
                 file.get<std::vector<std::string>>("tokenizer.ggml.merges"),
-                file.get<std::vector<std::int64_t>>("tokenizer.ggml.token_type")) {
+                file.get<std::vector<std::int64_t>>("tokenizer.ggml.token_type"),
+                file.get_or<std::string>("tokenizer.ggml.pre", "") == "qwen2") {
     if (file.get<std::string>("tokenizer.ggml.model") != "gpt2") throw FormatError("only GPT-2 tokenizers are supported");
 }
 
 Tokenizer::Tokenizer(std::vector<std::string> tokens, const std::vector<std::string>& merges,
-                     const std::vector<std::int64_t>& kinds)
-    : tokens_(std::move(tokens)) {
+                     const std::vector<std::int64_t>& kinds, bool qwen)
+    : tokens_(std::move(tokens)), qwen_(qwen) {
     constexpr std::int64_t control = 3;
     for (std::size_t i = 0; i < tokens_.size(); ++i) {
         ids_.emplace(tokens_[i], static_cast<Token>(i));
@@ -143,10 +144,50 @@ std::vector<std::string> Tokenizer::split(std::string_view text) {
     return words;
 }
 
+/// Same words as the pattern in Qwen2's tokenizer.json, whose options are tried in this order:
+/// contraction | one symbol or space and letters | digit | symbols and line ends | spaces up to a line end | spaces
+std::vector<std::string> Tokenizer::split_qwen(std::string_view text) {
+    std::vector<std::string> words;
+    const auto class_at = [&](std::size_t i) { return classify(read_char(text, i).code); };
+    const auto run_end = [&](std::size_t i, Class kind) {
+        while (i < text.size() && class_at(i) == kind) i += read_char(text, i).size;
+        return i;
+    };
+    const auto line_end = [&](std::size_t i) { return text[i] == '\n' || text[i] == '\r'; };
+    for (std::size_t at = 0, end; at < text.size(); at = end) {
+        const Class kind = class_at(at);
+        const std::size_t next = at + read_char(text, at).size;
+        const Class after = next < text.size() ? class_at(next) : Class::space;
+        std::string start(text.substr(at, 3));
+        for (char& c : start) c = c >= 'A' && c <= 'Z' ? static_cast<char>(c | 32) : c;
+        if (const auto size = contraction(start)) {
+            end = at + size;
+        } else if (kind == Class::letter || (kind != Class::digit && !line_end(at) && after == Class::letter)) {
+            end = run_end(next, Class::letter);
+        } else if (kind == Class::digit) {
+            end = next;
+        } else if (kind == Class::other || (text[at] == ' ' && after == Class::other)) {
+            end = run_end(next, Class::other);
+            while (end < text.size() && line_end(end)) ++end;
+        } else {
+            end = run_end(at, Class::space);
+            std::size_t last = at, line = at;
+            for (std::size_t i = at; i < end; i += read_char(text, i).size) {
+                last = i;
+                if (line_end(i)) line = i + 1;
+            }
+            if (line > at) end = line;
+            else if (end < text.size() && last > at) end = last;
+        }
+        words.emplace_back(text.substr(at, end - at));
+    }
+    return words;
+}
+
 std::vector<Token> Tokenizer::encode(std::string_view text, bool control) const {
     std::vector<Token> out;
     const auto plain = [&](std::string_view piece) {
-        for (const auto& word : split(piece)) encode_word(word, out);
+        for (const auto& word : qwen_ ? split_qwen(piece) : split(piece)) encode_word(word, out);
     };
     while (control && !text.empty()) {
         std::size_t start = std::string_view::npos;

@@ -27,6 +27,7 @@ constexpr const char* kUsage = R"(usage: bare-llm MODEL.gguf [PROMPT] [options]
 
 Without a prompt it opens a chat.
 
+  --system TEXT     instructions for the model (You are a helpful assistant)
   --raw             continue the text instead of answering it
   -n COUNT          most tokens to write (256)
   -c SIZE           context size (2048)
@@ -44,7 +45,7 @@ struct UsageError : std::runtime_error {
 };
 
 struct Options {
-    std::string model, prompt;
+    std::string model, prompt, system = "You are a helpful assistant";
     bool has_prompt = false, raw = false, tokens = false, score = false;
     std::size_t count = 256, context = 2048;
     unsigned threads = std::max(1u, std::thread::hardware_concurrency());
@@ -68,6 +69,7 @@ Options parse(const std::vector<std::string>& args) {
             return args[++i];
         };
         if (arg == "--raw") o.raw = true;
+        else if (arg == "--system") o.system = value();
         else if (arg == "--tokens") o.tokens = true;
         else if (arg == "--score") o.score = true;
         else if (arg == "-n") o.count = number<std::size_t>(arg, value());
@@ -120,7 +122,12 @@ public:
             add(prompt, false);
         } else {
             if (tokenizer_.find("<|im_start|>") < 0) throw UsageError("this model has no chat format, use --raw");
-            add(model_.position() == 0 ? "<|im_start|>system\nYou are a helpful assistant<|im_end|>\n" : "\n", true);
+            if (model_.position() == 0) {
+                add("<|im_start|>system\n", true);
+                add(options_.system, false);
+                add("<|im_end|>", true);
+            }
+            add("\n", true);
             add("<|im_start|>user\n", true);
             add(prompt, false);
             add("<|im_end|>\n<|im_start|>assistant\n", true);
