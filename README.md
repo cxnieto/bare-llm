@@ -1,6 +1,6 @@
 # bare-llm
 
-A language model running from scratch: about 1,200 lines of C++20 that read the model file, split the text into tokens, run the transformer and write the answer. **No libraries**, not even for linear algebra.
+A language model running from scratch: about 1,300 lines of C++20 that read the model file, split the text into tokens, run the transformer and write the answer. **No libraries**, not even for linear algebra.
 
 Its predictions match a double precision calculation in **350 of 350** positions.
 
