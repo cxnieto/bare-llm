@@ -1,7 +1,9 @@
 """Compares a downloaded Qwen2 model with transformers.
 
-Usage: python tests/qwen2_real.py BINARY model-fp16.gguf Qwen/Qwen2.5-1.5B-Instruct
+Usage: python tests/qwen2_real.py BINARY f16.gguf Qwen/Qwen2.5-1.5B-Instruct
 Needs: torch transformers
+
+Convert the GGUF from the original weights. The files that Qwen publishes have other weights and give other scores.
 """
 
 import json
